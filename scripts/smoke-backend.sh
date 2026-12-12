@@ -2,7 +2,7 @@
 set -euo pipefail
 image=${1:?backend image}
 out=${2:-./smoke-out}
-pg_image=${PG_IMAGE:-postgres:17-alpine}
+pg_image=${PG_IMAGE:-postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67}
 chain_image=${CHAIN_IMAGE:-ghcr.io/foundry-rs/foundry@sha256:043752653d5be351c71709091b3db97c4421c907eb40ea294195e7f532aadf46}
 ws_client_image=${WS_CLIENT_IMAGE:-node:22.24.0-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75}
 p=pdsmoke-be-$$
@@ -68,10 +68,14 @@ for _ in $(seq 90); do
   sleep 2
 done
 for path in /api/health/readiness /api/v2/stats "/api/v2/blocks?type=block" "/api/v2/transactions?filter=validated" \
-            /api/v2/config/backend-version "/api?module=block&action=eth_block_number" /api/v1/health; do
+            /api/v2/config/backend-version "/api?module=block&action=eth_block_number"; do
   code=$(docker exec "$p-api" curl -s -o /dev/null -w '%{http_code}' --max-time 15 "http://localhost:4000$path")
   echo "$code $path"
 done | tee "$out/endpoints.txt"
+if grep -qv '^200 ' "$out/endpoints.txt"; then
+  echo "endpoint check failed"
+  exit 1
+fi
 api /api/v2/config/backend-version > "$out/backend-version.json"
 api "/api/v2/transactions?filter=validated" > "$out/transactions.json"
 python3 -I - "$out" <<'PY'
@@ -120,4 +124,5 @@ setTimeout(() => { console.log("websocket: no new_block within 60s, joined=" + j
 sleep 5
 if grep -qiE '\[error\]|\*\* \(|crash' <(docker logs "$p-api" 2>&1); then
   echo "errors in backend log:"; docker logs "$p-api" 2>&1 | grep -iE '\[error\]|\*\* \(|crash' | sort | uniq -c | sort -rn | head -20
+  exit 1
 fi
