@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - README.md
+      - LICENSE
   workflow_dispatch: {}
 
 concurrency:
@@ -15,19 +18,16 @@ permissions:
   contents: read
 
 env:
-  AWS_IAM_ROLE: arn:aws:iam::820588695962:role/PrimedeltaAllowGithubActions-20260222202158644300000001
+  AWS_IAM_ROLE: arn:aws:iam::820588695962:role/PrimedeltaBlockscoutImagesPush
   AWS_REGION: us-east-1
   TRIVY_CACHE_DIR: ${{ github.workspace }}/.trivy-cache
 
 jobs:
-  images:
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    permissions:
-      contents: read
-      id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
@@ -43,32 +43,35 @@ jobs:
         id: backend
         run: |
           image=$(scripts/build.sh backend "$RUNNER_TEMP/backend" --load --platform linux/amd64 --progress plain | tail -1)
+          mkdir -p "$RUNNER_TEMP/images"
+          docker save "$image" -o "$RUNNER_TEMP/images/backend.tar"
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
       - name: Build frontend
         id: frontend
         run: |
           image=$(scripts/build.sh frontend "$RUNNER_TEMP/frontend" --load --platform linux/amd64 --progress plain | tail -1)
+          mkdir -p "$RUNNER_TEMP/images"
+          docker save "$image" -o "$RUNNER_TEMP/images/frontend.tar"
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
       - name: Scan (fail on fixable critical/high)
         env:
           FAIL_ON_FIXABLE: "1"
-          BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
-          FRONTEND_IMAGE: ${{ steps.frontend.outputs.image }}
         run: |
-          scripts/scan.sh "$BACKEND_IMAGE" scan-out
-          scripts/scan.sh "$FRONTEND_IMAGE" scan-out
+          scripts/scan.sh "$RUNNER_TEMP/images/backend.tar" scan-out backend
+          scripts/scan.sh "$RUNNER_TEMP/images/frontend.tar" scan-out frontend
 
       - name: Smoke test
         env:
           BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
           FRONTEND_IMAGE: ${{ steps.frontend.outputs.image }}
+          POSTSTART_HOOK: test/fixtures/frontend-poststart-hook.sh
         run: |
           scripts/smoke-backend.sh "$BACKEND_IMAGE" smoke-out/backend
           scripts/smoke-frontend.sh "$FRONTEND_IMAGE" "$BACKEND_IMAGE" smoke-out/frontend
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: reports
@@ -76,33 +79,44 @@ jobs:
             scan-out
             smoke-out
 
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: images
+          path: ${{ runner.temp }}/images
+          retention-days: 3
+          compression-level: 1
+          if-no-files-found: error
+
+  push:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: images
+          path: ${{ runner.temp }}/images
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           aws-region: ${{ env.AWS_REGION }}
           role-to-assume: ${{ env.AWS_IAM_ROLE }}
 
       - id: login-ecr
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783
 
-      - name: Push new tags to ECR
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - name: Push to ECR
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          BACKEND_IMAGE: ${{ steps.backend.outputs.image }}
-          FRONTEND_IMAGE: ${{ steps.frontend.outputs.image }}
         run: |
-          for image in "$BACKEND_IMAGE" "$FRONTEND_IMAGE"; do
-            repo=${image%%:*}
-            tag=${image##*:}
-            if aws ecr describe-images --repository-name "$repo" --image-ids imageTag="$tag" >/dev/null 2>&1; then
-              echo "$repo:$tag already in ECR, not pushed"
-              continue
-            fi
-            docker tag "$image" "$REGISTRY/$repo:$tag"
-            docker push "$REGISTRY/$repo:$tag"
-            digest=$(aws ecr describe-images --repository-name "$repo" --image-ids imageTag="$tag" \
-              --query 'imageDetails[0].imageDigest' --output text)
-            echo "$REGISTRY/$repo:$tag@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
+          scripts/push.sh "$REGISTRY" "$RUNNER_TEMP/images/backend.tar"
+          scripts/push.sh "$REGISTRY" "$RUNNER_TEMP/images/frontend.tar"
