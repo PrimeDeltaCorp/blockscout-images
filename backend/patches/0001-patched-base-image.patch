@@ -1,0 +1,30 @@
+diff --git a/docker/Dockerfile b/docker/Dockerfile
+index 20232af..95a2986 100644
+--- a/docker/Dockerfile
++++ b/docker/Dockerfile
+@@ -1,4 +1,5 @@
+-FROM hexpm/elixir:1.17.3-erlang-27.3.4-alpine-3.21.3 AS builder-deps
++ARG BASE_IMAGE
++FROM ${BASE_IMAGE} AS builder-deps
+ 
+ WORKDIR /app
+ 
+@@ -49,7 +50,7 @@ RUN mkdir -p /opt/release && \
+     mv _build/${MIX_ENV}/rel/blockscout /opt/release
+ 
+ ##############################################################
+-FROM hexpm/elixir:1.17.3-erlang-27.3.4-alpine-3.21.3
++FROM ${BASE_IMAGE}
+ 
+ WORKDIR /app
+ 
+@@ -58,7 +59,8 @@ ARG BLOCKSCOUT_GROUP=blockscout
+ ARG BLOCKSCOUT_UID=10001
+ ARG BLOCKSCOUT_GID=10001
+ 
+-RUN apk --no-cache --update add jq curl && \
++RUN apk --no-cache --update upgrade && \
++    apk --no-cache add jq curl && \
+     addgroup --system --gid ${BLOCKSCOUT_GID} ${BLOCKSCOUT_GROUP} && \
+     adduser --system --uid ${BLOCKSCOUT_UID} --ingroup ${BLOCKSCOUT_GROUP} --disabled-password --home /app ${BLOCKSCOUT_USER}
+ 
