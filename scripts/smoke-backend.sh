@@ -4,6 +4,7 @@ image=${1:?backend image}
 out=${2:-./smoke-out}
 pg_image=${PG_IMAGE:-postgres:17-alpine}
 chain_image=${CHAIN_IMAGE:-ghcr.io/foundry-rs/foundry@sha256:043752653d5be351c71709091b3db97c4421c907eb40ea294195e7f532aadf46}
+ws_client_image=${WS_CLIENT_IMAGE:-node:22.24.0-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75}
 p=pdsmoke-be-$$
 mkdir -p "$out"
 
@@ -81,6 +82,41 @@ print("backend-version:", json.load(open(os.path.join(o, "backend-version.json")
 print("indexed txs:", len(txs), [t.get("result") for t in txs][:5])
 assert len(txs) >= 2, "transactions not indexed"
 PY
+addr=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+gql() {
+  docker exec "$p-api" curl -fsS --max-time 15 -H 'content-type: application/json' \
+    --data "{\"query\":\"{ address(hash: \\\"$addr\\\") { hash transactions(first: 1$1) { edges { cursor node { hash } } pageInfo { hasNextPage endCursor } } } }\"}" \
+    http://localhost:4000/api/v1/graphql
+}
+gql "" > "$out/graphql-page1.json"
+cursor=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["address"]["transactions"]["pageInfo"]["endCursor"])' "$out/graphql-page1.json")
+gql ", after: \\\"$cursor\\\"" > "$out/graphql-page2.json"
+python3 -I - "$out" <<'PY'
+import json, sys, os
+o = sys.argv[1]
+p1 = json.load(open(os.path.join(o, "graphql-page1.json")))
+p2 = json.load(open(os.path.join(o, "graphql-page2.json")))
+assert "errors" not in p1 and "errors" not in p2, (p1, p2)
+e1 = p1["data"]["address"]["transactions"]["edges"]
+e2 = p2["data"]["address"]["transactions"]["edges"]
+assert len(e1) == 1 and len(e2) == 1 and e1[0]["node"]["hash"] != e2[0]["node"]["hash"]
+assert p1["data"]["address"]["transactions"]["pageInfo"]["hasNextPage"] is True
+print("graphql relay pagination: ok")
+PY
+
+docker run --rm --network "$p" --entrypoint node "$ws_client_image" -e '
+const ws = new WebSocket(process.argv[1]);
+let joined = false;
+ws.onopen = () => ws.send(JSON.stringify(["1", "1", "blocks:new_block", "phx_join", {}]));
+ws.onmessage = (e) => {
+  const [, , , event, payload] = JSON.parse(e.data);
+  if (event === "phx_reply" && payload.status === "ok") joined = true;
+  if (event === "new_block" && joined) { console.log("websocket channel join + new_block push: ok"); process.exit(0); }
+};
+ws.onerror = (e) => { console.log("websocket error", e.message); process.exit(1); };
+setTimeout(() => { console.log("websocket: no new_block within 60s, joined=" + joined); process.exit(1); }, 60000);
+' "ws://$p-api:4000/socket/v2/websocket?vsn=2.0.0" | tee "$out/websocket.txt"
+
 sleep 5
 if grep -qiE '\[error\]|\*\* \(|crash' <(docker logs "$p-api" 2>&1); then
   echo "errors in backend log:"; docker logs "$p-api" 2>&1 | grep -iE '\[error\]|\*\* \(|crash' | sort | uniq -c | sort -rn | head -20
