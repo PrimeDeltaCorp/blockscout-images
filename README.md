@@ -20,7 +20,7 @@ Applied in order on top of the upstream tag:
 - `backend/patches/0001-patched-base-image.patch`: Elixir 1.17.3 / Erlang OTP 27.3.4.21 / Alpine 3.24.4 base image (passed as a
   build argument), `apk upgrade` in the runtime stage.
 - `backend/patches/0002-elixir-dependency-security-updates.patch`: Hex dependency updates for the critical and high advisories
-  (absinthe 1.10.2, absinthe_relay 2.0.0, cowboy 2.15.0, cowlib 2.22.0, db_connection 2.10.3, ex_aws 2.8.0, ex_aws_s3 2.6.0,
+  (absinthe 1.10.2, absinthe_relay 2.0.0, brotli 0.3.4, cowboy 2.15.0, cowlib 2.22.0, db_connection 2.10.3, ex_aws 2.8.0, ex_aws_s3 2.6.0,
   hackney 4.9.0 with httpoison 3.0.0, hpax 1.0.4, jose 1.11.13, mint 1.10.2, nimble_csv 1.3.1, phoenix 1.5.17, plug 1.18.3,
   plug_cowboy 2.8.1, postgrex 0.22.2, req 0.6.1, tesla 1.18.3). The test-only `exvcr` dependency is dropped because no release
   supports httpoison 3; the upstream test suite is not run here.
