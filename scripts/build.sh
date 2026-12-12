@@ -6,7 +6,8 @@ source "$here/versions.env"
 component=${1:?backend|frontend}
 src=${2:?source directory}
 shift 2
-pd_sha=$(git -C "$here" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+pd_sha=$(git -C "$here" rev-parse HEAD)
+source_url=https://github.com/PrimeDeltaCorp/blockscout-images
 created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 case "$component" in
@@ -22,9 +23,10 @@ case "$component" in
       --label org.opencontainers.image.version="$tag" \
       --label org.opencontainers.image.licenses=GPL-3.0 \
       --label org.opencontainers.image.created="$created" \
-      --label org.opencontainers.image.source="$BACKEND_REPO" \
-      --label org.opencontainers.image.revision="$BACKEND_COMMIT" \
-      --label io.primedelta.build.revision="$pd_sha" \
+      --label org.opencontainers.image.source="$source_url" \
+      --label org.opencontainers.image.revision="$pd_sha" \
+      --label io.primedelta.upstream.source="$BACKEND_REPO" \
+      --label io.primedelta.upstream.revision="$BACKEND_COMMIT" \
       --tag "$image" "$src"
     ;;
   frontend)
@@ -39,9 +41,10 @@ case "$component" in
       --label org.opencontainers.image.version="$tag" \
       --label org.opencontainers.image.licenses=GPL-3.0 \
       --label org.opencontainers.image.created="$created" \
-      --label org.opencontainers.image.source="$FRONTEND_REPO" \
-      --label org.opencontainers.image.revision="$FRONTEND_COMMIT" \
-      --label io.primedelta.build.revision="$pd_sha" \
+      --label org.opencontainers.image.source="$source_url" \
+      --label org.opencontainers.image.revision="$pd_sha" \
+      --label io.primedelta.upstream.source="$FRONTEND_REPO" \
+      --label io.primedelta.upstream.revision="$FRONTEND_COMMIT" \
       --tag "$image" "$src"
     ;;
   *) echo "unknown component: $component" >&2; exit 2 ;;
